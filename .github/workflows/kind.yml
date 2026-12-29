@@ -45,6 +45,11 @@ jobs:
         with:
           tofu_version: "1.13.*"
           tofu_wrapper: false
+      # Without this, Substrate's images leave only about 3 GB free.
+      - name: Remove SDKs that are not needed
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /usr/share/swift /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL
       - name: Create the cluster
         working-directory: substrate
         run: hack/create-kind-cluster.sh
