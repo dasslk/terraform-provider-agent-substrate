@@ -1,0 +1,24 @@
+# Build output
+/terraform-provider-agent-substrate
+/dist/
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# OpenTofu / Terraform working files
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl
+crash.log
+*.tfvars
+.terraformrc
+terraform.rc
+
+# Credentials, wherever they end up
+.env
+.env.*
+!.env.example

@@ -1,0 +1,17 @@
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      # On its own: a new API version needs a look at the server's rules and
+      # defaults, which the provider and its fake server repeat.
+      substrate:
+        patterns: ["go.ate.dev/substrate"]
+      terraform-plugin:
+        patterns: ["github.com/hashicorp/terraform-plugin-*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

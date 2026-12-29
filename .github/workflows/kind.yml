@@ -1,0 +1,106 @@
+name: Kind
+
+# Creates, changes and deletes every resource on a real Agent Substrate, set up
+# as in its quickstart, in the version that go.mod requires.
+on:
+  pull_request:
+    paths-ignore: ["**.md", LICENSE]
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", LICENSE]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kind-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ATE_INSTALL_KIND: "true"
+      # The default of 60s is too short for a small runner.
+      ATE_INSTALL_ROLLOUT_TIMEOUT: 5m
+      ATE_CREDENTIAL_PROVIDER: '{"name":"k8s.io"}'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - id: substrate
+        run: echo "version=$(go list -m -f '{{.Version}}' go.ate.dev/substrate)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: agent-substrate/substrate
+          ref: ${{ steps.substrate.outputs.version }}
+          path: substrate
+          persist-credentials: false
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: "1.13.*"
+          tofu_wrapper: false
+      - name: Create the cluster
+        working-directory: substrate
+        run: hack/create-kind-cluster.sh
+      # The release's own images: building them here takes over ten minutes.
+      - name: Install Agent Substrate
+        working-directory: substrate
+        env:
+          ATE_IMAGE_REPO: ghcr.io/agent-substrate/substrate
+          ATE_IMAGE_TAG: ${{ steps.substrate.outputs.version }}
+        run: |
+          set -o pipefail
+          go run ./cmd/ate-setup deploy ate-system 2>&1 | tee "$RUNNER_TEMP/install.log"
+      - name: Deploy the counter demo
+        working-directory: substrate
+        # The test needs two workers: one for the running actor, and one for the
+        # next golden snapshot. The demo's three do not fit on two CPUs.
+        # Releases do not publish the counter's image, so only that is built.
+        env:
+          WORKER_IMAGE: ghcr.io/agent-substrate/substrate/ateworker-gvisor:${{ steps.substrate.outputs.version }}
+        run: |
+          set -o pipefail
+          f=demos/counter/counter.yaml.tmpl
+          sed -i -e 's/^  replicas: 3$/  replicas: 2/' -e 's/^        cpu: 250m$/        cpu: 50m/' \
+            -e "s|^  workerImage: ko://.*|  workerImage: $WORKER_IMAGE|" "$f"
+          grep -q '^  replicas: 2$' "$f" && grep -q '^        cpu: 50m$' "$f" && grep -qF "  workerImage: $WORKER_IMAGE" "$f"
+          go run ./cmd/ate-setup deploy demo counter 2>&1 | tee "$RUNNER_TEMP/demo.log"
+      - name: Get the CA and a token
+        run: |
+          umask 077
+          kubectl get clustertrustbundles -l podcert.ate.dev/canarying=live \
+            -o jsonpath='{range .items[?(@.spec.signerName=="servicedns.podcert.ate.dev/identity")]}{.spec.trustBundle}{"\n"}{end}' \
+            > "$RUNNER_TEMP/ca.crt"
+          grep -q "BEGIN CERTIFICATE" "$RUNNER_TEMP/ca.crt"
+          kubectl create token ate-client -n ate-system --audience api.ate-system.svc --duration 2h > "$RUNNER_TEMP/token"
+      - name: Test
+        env:
+          SUBSTRATE_ENDPOINT: 127.0.0.1:8443
+          SUBSTRATE_SERVER_NAME: api.ate-system.svc
+          SUBSTRATE_CA_FILE: ${{ runner.temp }}/ca.crt
+          SUBSTRATE_TOKEN_FILE: ${{ runner.temp }}/token
+        run: |
+          (while true; do kubectl port-forward -n ate-system service/api 8443:443 || sleep 1; done) > /dev/null 2>&1 &
+          timeout 60 bash -c 'until (exec 3<>/dev/tcp/127.0.0.1/8443) 2>/dev/null; do sleep 1; done'
+          set -o pipefail
+          make test-kind 2>&1 | tee "$RUNNER_TEMP/test.log"
+      - name: Show the disk space left
+        run: echo "::notice title=disk::$(df -h --output=size,used,avail / | tail -1)"
+      - name: Show the cluster's state
+        if: failure()
+        run: |
+          annotate() { local t; t=$(tail -c 3500 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}'); echo "::error title=$1::$t"; }
+          for f in install demo test; do
+            if [ -f "$RUNNER_TEMP/$f.log" ]; then tail -n 40 "$RUNNER_TEMP/$f.log" | annotate "$f"; fi
+          done
+          kubectl get pods -A --no-headers | annotate pods || true
+          kubectl get events -A --field-selector type=Warning --sort-by=.lastTimestamp --no-headers | tail -n 25 | annotate events || true
+          (nproc; free -m; df -h /; kubectl describe nodes | grep -A12 "Allocated resources") | annotate machine || true
+          kubectl get workerpools,pods -A -o wide || true
+          kubectl logs -n ate-system -l app=ate-api-server --all-containers --tail=300 --prefix || true
+          kubectl logs -n ate-demo-counter -l ate.dev/worker-pool --all-containers --tail=200 --prefix || true
