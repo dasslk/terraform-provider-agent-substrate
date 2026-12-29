@@ -3,7 +3,7 @@
 #
 # Secrets of the "release" environment (Settings > Environments), which is
 # limited to v* tags:
-#   GPG_PRIVATE_KEY  ASCII-armored private signing key
+#   GPG_PRIVATE_KEY  ASCII-armored private signing key, or that in base64
 #   GPG_PASSPHRASE   its passphrase
 name: Release
 
@@ -31,6 +31,11 @@ jobs:
           go-version-file: go.mod
           # A release does not trust a cache that other workflows can write.
           cache: false
+      - name: Check the signing key
+        run: hack/check-signing-key.sh
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
       - name: Import GPG key
         id: import_gpg
         uses: crazy-max/ghaction-import-gpg@a5df6135843fedd691afbe38f541d68ee155b7fb # v7.1.0
