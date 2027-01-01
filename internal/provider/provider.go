@@ -58,8 +58,8 @@ func (p *substrateProvider) Metadata(_ context.Context, _ provider.MetadataReque
 
 func (p *substrateProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Manage [Agent Substrate](https://github.com/agent-substrate/substrate) atespaces, actor " +
-			"templates, actors and egress policies through its gRPC API.\n\n" +
+		MarkdownDescription: "Manage [Agent Substrate](https://github.com/agent-substrate/substrate) atespaces and their access " +
+			"policies, actor templates, actors and egress policies through its gRPC API.\n\n" +
 			"The provider is made for unattended runs: what could lose an actor's data is an error unless the " +
 			"configuration allows it.\n\n" +
 			"Every argument can also be set with an environment variable; the configuration takes precedence. " +
@@ -159,6 +159,7 @@ func (p *substrateProvider) Resources(context.Context) []func() resource.Resourc
 		newActorTemplateResource,
 		newActorResource,
 		newEgressPolicyResource,
+		newAtespaceAccessPolicyResource,
 	}
 }
 

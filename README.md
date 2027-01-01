@@ -6,11 +6,12 @@ gRPC API, not in Kubernetes.
 > Community provider, not affiliated with or endorsed by the Agent Substrate project.
 
 **Status: early (v0.x).** Built against Substrate v1.1.0. Expect breaking changes before 1.0; see
-[CHANGELOG.md](CHANGELOG.md).
+the [releases](https://github.com/dasslk/terraform-provider-agent-substrate/releases).
 
 | Resource | Description |
 |---|---|
 | `substrate_atespace` | An atespace |
+| `substrate_atespace_access_policy` | Who has which role on an atespace; changes made by hand are undone |
 | `substrate_actor_template` | An actor template; every change replaces it |
 | `substrate_actor` | An actor, protected from deletion and from template changes by default |
 | `substrate_egress_policy` | What an actor may reach; changes made by hand are undone |

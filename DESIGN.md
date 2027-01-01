@@ -104,6 +104,43 @@ Import ID: `name`. Deleting one that still holds actors, templates, tags or
 external volumes fails with the server's message. That includes tags created
 outside OpenTofu.
 
+### `substrate_atespace_access_policy`
+
+| Attribute | Kind | Change |
+| --- | --- | --- |
+| `atespace` | required | replace |
+| `bindings` | required map: role to set of members | in place, whole policy |
+| `uid`, `unknown_fields` | computed | |
+
+Import ID: `atespace`. There is at most one policy per atespace, named
+`default`. A create that finds one fails and points to `import`.
+
+The bindings are a map and not protojson as the egress rules are: the message is
+small, a map allows each role only once, as the server does
+(`validateBindings`, `apivalidation/access_policy.go`), and sets make the order
+irrelevant without a comparison of our own. A new field in `Binding` needs a new
+schema. Roles and the member format are checked at plan time; the limit of 1500
+members is left to the server.
+
+An update reads uid and version and replaces the whole policy.
+
+**What deleting it means.** `DeleteAtespaceAccessPolicy`
+(`store/atepg/access_policy.go`) removes the row and, in the same transaction,
+every grant stored on the atespace (`DeleteAtespacePolicies`,
+`authz/policy_manager.go`). What remains comes from the global scope
+(`authz/model.fga`): global owners, which include the bootstrap owners
+(`authz/authorizer.go`), global viewers, and the system components. Everybody
+else whose role on the atespace came from this policy loses it with the next
+call, which includes using its templates and tags from elsewhere. Actors are not
+touched. Only a global owner can create the policy again.
+
+There is **no deletion protection**: deleting takes access away and gives none,
+and a global owner can restore it. So an unattended run can remove every role on
+the atespace, by a destroy or by `bindings = {}`. The documentation warns that the provider's own
+principal can lock itself out that way, and asks for `depends_on` then, so that
+a destroy removes the policy last. The provider does not know its principal's
+roles and does not try to guess.
+
 ### `substrate_actor_template`
 
 | Attribute | Kind | Change |
@@ -313,6 +350,15 @@ uid therefore means the same spec, and the provider does not compare content. Th
 is what keeps a Substrate upgrade from replacing every template. A different uid
 means that somebody deleted and recreated it; see below.
 
+### Access policies
+
+Bindings and members are compared as sets; the server adds no defaults to them
+(`applyAccessPolicyDefaults`). Fields this client does not know are shown in
+`unknown_fields`, which the plan expects to be empty, so the next apply writes
+the policy again without them. As for egress rules, what the server answered to
+the last write is kept in private state, so a new server default does not stay a
+difference.
+
 ### Atespaces and actors
 
 Atespaces have nothing but a name. For actors, `template`, `template_atespace` and
@@ -320,11 +366,11 @@ Atespaces have nothing but a name. For actors, `template`, `template_atespace` a
 
 ### Recreated under the same name
 
-For an **egress policy** this is drift like any other. An actor has only one, and
-a policy that somebody deleted and wrote anew must not escape the comparison. The
+For an **egress policy** or an **access policy** this is drift like any other.
+There is only one, and a policy that somebody deleted and wrote anew must not escape the comparison. The
 provider takes the new uid into the state, compares the rules, and repairs them.
 
-For the **other three**, if a read finds another uid than the state, the managed object is gone and a
+For the **other resources**, if a read finds another uid than the state, the managed object is gone and a
 different one has its name. The provider removes the resource from the state. The
 next apply tries to create it and fails with `AlreadyExists` and a hint to import.
 It does not adopt the stranger, because a later destroy would then delete
@@ -339,6 +385,7 @@ resource stays failed until somebody decides.
 | Change an actor's template | Memory and root filesystem; the data in its volumes stays | Refused (`allow_template_change_to`) |
 | Delete a template | Golden snapshot; breaks actors that use it | Refused while in use |
 | Delete an atespace | Its access policy | Refused by the server unless empty |
+| Delete an access policy | Every role granted on the atespace | Allowed |
 | Delete an egress policy | Nothing stored; the actor loses all egress | Allowed |
 
 ## Calls, conflicts and errors
@@ -378,13 +425,15 @@ whatever runs OpenTofu, so that errors are reported and state is saved.
   template change in one state while the policy is repaired from another.
 - **kind job**: upstream runs its own kind tests on GitHub's free `ubuntu-latest`
   runners, so ours should fit too. It checks out Substrate at `v1.1.0`, follows the
-  quickstart (gVisor), and creates, changes and deletes all four resources. It
+  quickstart (gVisor), and creates, changes and deletes every resource. It
   installs the release's published images, and builds only the counter demo's.
 
 ## Repository
 
 - Documentation is generated with tfplugindocs. Releases are built with goreleaser
   and GPG-signed, from a `release` environment.
+- Release notes are generated by GitHub from the titles of the pull requests merged
+  since the previous version.
 - Actions are pinned by commit. Dependabot updates them, and the Go modules with
   the Substrate client in a group of its own.
 - Builds for linux and darwin, each amd64 and arm64.

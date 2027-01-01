@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
-	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -21,7 +20,8 @@ import (
 const (
 	typeEgressPolicy = "substrate_egress_policy"
 
-	// policyName is the only name the server accepts: an actor has one policy.
+	// policyName is the only name the server accepts for a policy: an actor has
+	// one egress policy, and an atespace one access policy.
 	policyName = "default"
 
 	// answerKey is where private state keeps an answer.
@@ -91,18 +91,8 @@ func (r *egressPolicyResource) Schema(ctx context.Context, _ resource.SchemaRequ
 	}
 }
 
-// ModifyPlan plans an unknown uid for every update, because an update takes over
-// a policy that was recreated by hand, but only if there is anything to update.
 func (r *egressPolicyResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
-		return
-	}
-	var uid types.String
-	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("uid"), &uid)...)
-	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("uid"), uid)...)
-	if !resp.Plan.Raw.Equal(req.State.Raw) {
-		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("uid"), types.StringUnknown())...)
-	}
+	planUIDOfPolicy(ctx, req, resp)
 }
 
 // get reads the policy once.

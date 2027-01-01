@@ -63,6 +63,8 @@ type fakeAte struct {
 	templates map[string]*ateapi.ActorTemplate
 	actors    map[string]*ateapi.Actor
 	policies  map[string]*ateapi.EgressPolicy
+	// accessPolicies are the atespaces' policies, by atespace.
+	accessPolicies map[string]*ateapi.AccessPolicy
 }
 
 const fakeToken = "first-token"
@@ -77,6 +79,8 @@ func newFakeAte(t *testing.T) *fakeAte {
 		templates: map[string]*ateapi.ActorTemplate{},
 		actors:    map[string]*ateapi.Actor{},
 		policies:  map[string]*ateapi.EgressPolicy{},
+
+		accessPolicies: map[string]*ateapi.AccessPolicy{},
 	}
 	dir := t.TempDir()
 	f.caFile, f.tokenFile = filepath.Join(dir, "ca.crt"), filepath.Join(dir, "token")
@@ -307,6 +311,7 @@ func (f *fakeAte) DeleteAtespace(_ context.Context, req *ateapi.DeleteAtespaceRe
 		}
 	}
 	delete(f.atespaces, name)
+	delete(f.accessPolicies, name) // the server deletes it with the atespace
 	return a, nil
 }
 

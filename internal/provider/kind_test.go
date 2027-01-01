@@ -16,7 +16,7 @@ import (
 	"github.com/dasslk/terraform-provider-agent-substrate/internal/client"
 )
 
-// TestKind creates, changes and deletes all four resources on a real Substrate.
+// TestKind creates, changes and deletes every resource on a real Substrate.
 // The kind job in CI runs it; it needs the counter demo and the SUBSTRATE_
 // variables. It is what checks the fake server used by all other tests.
 func TestKind(t *testing.T) {
@@ -47,6 +47,11 @@ func TestKind(t *testing.T) {
 provider "substrate" {}
 
 resource "substrate_atespace" "a" { name = "provider-test" }
+
+resource "substrate_atespace_access_policy" "p" {
+  atespace = substrate_atespace.a.name
+  bindings = { viewer = ["user:provider-test-viewer"] }
+}
 
 resource "substrate_actor_template" "t" {
   atespace  = substrate_atespace.a.name
@@ -109,6 +114,30 @@ resource "substrate_egress_policy" "p" {
 			return err
 		})
 	}
+	accessAtespace := &ateapi.ObjectRef{Name: "provider-test"}
+	getAccessPolicy := func() (*ateapi.AccessPolicy, error) {
+		return c.GetAtespaceAccessPolicy(ctx, &ateapi.GetAtespaceAccessPolicyRequest{Atespace: accessAtespace, Name: policyName})
+	}
+	addViewer := func() {
+		call("change the access policy by hand", func() error {
+			p, err := getAccessPolicy()
+			if err != nil {
+				return err
+			}
+			p.Bindings[0].Members = append(p.Bindings[0].Members, "user:provider-test-intruder")
+			_, err = c.UpdateAtespaceAccessPolicy(ctx, &ateapi.UpdateAtespaceAccessPolicyRequest{Atespace: accessAtespace, AccessPolicy: p})
+			return err
+		})
+	}
+	viewerCount := func(want int) resource.TestCheckFunc {
+		return check(func() error {
+			p, err := getAccessPolicy()
+			if err == nil && (len(p.GetBindings()) != 1 || len(p.GetBindings()[0].GetMembers()) != want) {
+				err = fmt.Errorf("the access policy has bindings %v, want %d viewers", p.GetBindings(), want)
+			}
+			return err
+		})
+	}
 	ruleCount := func(want int) resource.TestCheckFunc {
 		return check(func() error {
 			p, err := c.GetActorEgressPolicy(ctx, &ateapi.GetActorEgressPolicyRequest{Actor: ref, Name: policyName})
@@ -141,7 +170,9 @@ resource "substrate_egress_policy" "p" {
 			imported("substrate_actor_template.t", "provider-test/v1", "spec_json"),
 			imported("substrate_actor.a", id),
 			imported("substrate_egress_policy.p", id, "rules_json"),
+			imported("substrate_atespace_access_policy.p", "provider-test"),
 			{PreConfig: openPolicy, Config: first, Check: ruleCount(2)},
+			{PreConfig: addViewer, Config: first, Check: viewerCount(1)},
 			{Config: config("v1", mount, `worker_selector = { workload = "counter" }`, moreRules), Check: ruleCount(1)},
 			// Another template: refused, impossible, and allowed.
 			{Config: config("v2", mount, "", moreRules), ExpectError: match("is not allowed")},
